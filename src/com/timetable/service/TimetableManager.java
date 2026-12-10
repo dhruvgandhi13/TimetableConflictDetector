@@ -1,17 +1,23 @@
 package com.timetable.service;
 
+import com.timetable.db.DatabaseConnection;
+import com.timetable.db.TimetableDAO;
 import com.timetable.exception.*;
 import com.timetable.model.*;
 
+import java.sql.SQLException;
 import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * Concrete implementation of TimetableService.
- * Manages in-memory storage using ArrayList and Collections,
- * enforces conflict detection rules, and executes search queries.
+ * Concrete implementation of TimetableService backed by JDBC relational persistence.
+ * Enforces conflict detection rules in business logic and delegates CRUD operations
+ * to TimetableDAO using PreparedStatement and ResultSet mapping.
  */
 public class TimetableManager implements TimetableService {
+
+    private final TimetableDAO dao;
+    private final DatabaseConnection dbConnection;
 
     private final List<TimetableEntry> entries;
     private final List<Teacher> registeredTeachers;
@@ -20,7 +26,13 @@ public class TimetableManager implements TimetableService {
     private final List<StudentBatch> registeredBatches;
     private final List<TimeSlot> standardTimeSlots;
 
-    public TimetableManager() {
+    public TimetableManager() throws TimetableException {
+        this(new DatabaseConnection());
+    }
+
+    public TimetableManager(DatabaseConnection dbConnection) throws TimetableException {
+        this.dbConnection = dbConnection;
+        this.dao = new TimetableDAO(dbConnection);
         this.entries = new ArrayList<>();
         this.registeredTeachers = new ArrayList<>();
         this.registeredClassrooms = new ArrayList<>();
@@ -28,78 +40,112 @@ public class TimetableManager implements TimetableService {
         this.registeredBatches = new ArrayList<>();
         this.standardTimeSlots = new ArrayList<>();
 
-        initializeCatalog();
+        initializeAndLoadFromDatabase();
+    }
+
+    private void initializeAndLoadFromDatabase() throws TimetableException {
+        try {
+            dao.initializeDatabase();
+            dao.seedDefaultDataIfEmpty();
+            reloadAllFromDatabase();
+        } catch (SQLException e) {
+            throw new TimetableException("Failed to initialize JDBC database: " + e.getMessage(), e);
+        }
     }
 
     /**
-     * Initializes default Chitkara University academic resources
-     * based on actual 3rd-Semester CSE timetable schedules.
+     * Synchronizes in-memory collections with the relational database tables.
      */
-    private void initializeCatalog() {
-        // Standard Periods (Slots 1 to 7)
-        standardTimeSlots.add(new TimeSlot(1, "09:10 - 10:00"));
-        standardTimeSlots.add(new TimeSlot(2, "10:00 - 10:50"));
-        standardTimeSlots.add(new TimeSlot(3, "10:50 - 11:40"));
-        standardTimeSlots.add(new TimeSlot(4, "11:40 - 12:30"));
-        standardTimeSlots.add(new TimeSlot(5, "12:30 - 01:20"));
-        standardTimeSlots.add(new TimeSlot(6, "01:20 - 02:10"));
-        standardTimeSlots.add(new TimeSlot(7, "02:10 - 03:00"));
+    public void reloadAllFromDatabase() throws SQLException {
+        standardTimeSlots.clear();
+        standardTimeSlots.addAll(dao.getAllTimeSlots());
 
-        // Teachers (matching timetable initials & full names)
-        registeredTeachers.add(new Teacher("T101", "Dr. Sanjeev Kumar", "sanjeev.k@chitkara.edu.in", "CSE", "Dr.SKD"));
-        registeredTeachers.add(new Teacher("T102", "Dr. Sheifali Sharma", "sheifali.s@chitkara.edu.in", "CSE", "Dr.SS"));
-        registeredTeachers.add(new Teacher("T103", "Dr. Shalu Bansal", "shalu.b@chitkara.edu.in", "CSE", "Dr.SB"));
-        registeredTeachers.add(new Teacher("T104", "Dr. Amanpreet Kaur", "amanpreet.k@chitkara.edu.in", "CSE", "Dr.AK"));
-        registeredTeachers.add(new Teacher("T105", "Er. Pooja Sharma", "pooja.s@chitkara.edu.in", "CSE", "Er.PS"));
+        registeredTeachers.clear();
+        registeredTeachers.addAll(dao.getAllTeachers());
 
-        // Classrooms & Labs
-        registeredClassrooms.add(new Classroom("TG-203", "Turing Block", 70, false));
-        registeredClassrooms.add(new Classroom("TG-204", "Turing Block", 70, false));
-        registeredClassrooms.add(new Classroom("TG-301", "Turing Block", 75, false));
-        registeredClassrooms.add(new Classroom("CL-01", "Turing Block Labs", 40, true));
-        registeredClassrooms.add(new Classroom("CL-02", "Turing Block Labs", 40, true));
+        registeredClassrooms.clear();
+        registeredClassrooms.addAll(dao.getAllClassrooms());
 
-        // Subjects (from student syllabus & timetable)
-        registeredSubjects.add(new Subject("25CSE0202", "JAVA", 4, false));
-        registeredSubjects.add(new Subject("25CSE0203", "DBMS", 4, false));
-        registeredSubjects.add(new Subject("25CSE0204", "CN", 3, false));
-        registeredSubjects.add(new Subject("25CSE0205", "FEE-II", 3, false));
-        registeredSubjects.add(new Subject("25CSE0206", "CN Lab", 2, true));
+        registeredSubjects.clear();
+        registeredSubjects.addAll(dao.getAllSubjects());
 
-        // Student Batches
-        registeredBatches.add(new StudentBatch("G-13", 3, 65));
-        registeredBatches.add(new StudentBatch("G-14", 3, 65));
-        registeredBatches.add(new StudentBatch("G-15", 3, 60));
+        registeredBatches.clear();
+        registeredBatches.addAll(dao.getAllBatches());
+
+        entries.clear();
+        entries.addAll(dao.getAllEntries());
+        Collections.sort(entries);
     }
 
     @Override
-    public void addEntry(TimetableEntry entry) throws TeacherClashException, ClassroomClashException, BatchClashException, ValidationException {
+    public void addEntry(TimetableEntry entry) throws TimetableException {
+        validateEntryFields(entry);
+
+        if (findEntryById(entry.getEntryId()) != null) {
+            throw new ValidationException("An entry with ID '" + entry.getEntryId() + "' already exists.");
+        }
+
+        // Check for teacher, classroom, and batch clashes
+        checkConflicts(entry);
+
+        // Persist to relational database via JDBC PreparedStatement
+        try {
+            dao.insertEntry(entry);
+            entries.add(entry);
+            Collections.sort(entries);
+        } catch (SQLException e) {
+            throw new TimetableException("Database error while inserting schedule entry: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean updateEntry(TimetableEntry updatedEntry) throws TimetableException {
+        validateEntryFields(updatedEntry);
+
+        TimetableEntry existing = findEntryById(updatedEntry.getEntryId());
+        if (existing == null) {
+            throw new ValidationException("No schedule entry found with ID: " + updatedEntry.getEntryId());
+        }
+
+        // Check conflicts against all other entries (checkConflicts ignores matching entryId)
+        checkConflicts(updatedEntry);
+
+        try {
+            boolean updated = dao.updateEntry(updatedEntry);
+            if (updated) {
+                entries.removeIf(e -> e.getEntryId().equalsIgnoreCase(updatedEntry.getEntryId()));
+                entries.add(updatedEntry);
+                Collections.sort(entries);
+            }
+            return updated;
+        } catch (SQLException e) {
+            throw new TimetableException("Database error while updating schedule entry: " + e.getMessage(), e);
+        }
+    }
+
+    private void validateEntryFields(TimetableEntry entry) throws ValidationException {
         if (entry == null) {
             throw new ValidationException("Timetable entry cannot be null.");
         }
-        if (entry.getDay() == null || entry.getSlot() == null || entry.getTeacher() == null 
+        if (entry.getEntryId() == null || entry.getEntryId().trim().isEmpty()) {
+            throw new ValidationException("Entry ID is mandatory.");
+        }
+        if (entry.getDay() == null || entry.getSlot() == null || entry.getTeacher() == null
                 || entry.getClassroom() == null || entry.getSubject() == null || entry.getBatch() == null) {
             throw new ValidationException("All fields (Day, Slot, Teacher, Classroom, Subject, Batch) are mandatory.");
         }
-
-        // Check for any clashes with existing sessions
-        checkConflicts(entry);
-
-        // If no exception was thrown, add the entry
-        entries.add(entry);
-        Collections.sort(entries); // Sort chronologically using Comparable implementation
     }
 
     @Override
-    public void checkConflicts(TimetableEntry candidate) throws TeacherClashException, ClassroomClashException, BatchClashException {
+    public void checkConflicts(TimetableEntry candidate)
+            throws TeacherClashException, ClassroomClashException, BatchClashException {
         for (TimetableEntry existing : entries) {
-            // Ignore comparing an entry against itself (useful during updates)
+            // Ignore comparing an entry against itself (essential during updates)
             if (candidate.getEntryId() != null && candidate.getEntryId().equalsIgnoreCase(existing.getEntryId())) {
                 continue;
             }
 
-            // Only check conflicts if day and time slot are identical
-            if (candidate.getDay() == existing.getDay() && 
+            if (candidate.getDay() == existing.getDay() &&
                 candidate.getSlot().getSlotNumber() == existing.getSlot().getSlotNumber()) {
 
                 // 1. Teacher Clash Detection
@@ -148,14 +194,32 @@ public class TimetableManager implements TimetableService {
     }
 
     @Override
-    public boolean removeEntry(String entryId) {
-        if (entryId == null) return false;
-        return entries.removeIf(e -> e.getEntryId().equalsIgnoreCase(entryId.trim()));
+    public boolean removeEntry(String entryId) throws TimetableException {
+        if (entryId == null || entryId.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            boolean deleted = dao.deleteEntry(entryId.trim());
+            if (deleted) {
+                entries.removeIf(e -> e.getEntryId().equalsIgnoreCase(entryId.trim()));
+            }
+            return deleted;
+        } catch (SQLException e) {
+            throw new TimetableException("Database error while deleting schedule entry: " + e.getMessage(), e);
+        }
     }
 
     @Override
     public List<TimetableEntry> getAllEntries() {
         return new ArrayList<>(entries);
+    }
+
+    @Override
+    public TimetableEntry findEntryById(String entryId) {
+        if (entryId == null) return null;
+        return entries.stream()
+                .filter(e -> e.getEntryId().equalsIgnoreCase(entryId.trim()))
+                .findFirst().orElse(null);
     }
 
     @Override
@@ -169,38 +233,48 @@ public class TimetableManager implements TimetableService {
 
     @Override
     public List<TimetableEntry> getEntriesByTeacher(String teacherQuery) {
-        if (teacherQuery == null) return Collections.emptyList();
-        String q = teacherQuery.trim().toLowerCase();
-        return entries.stream()
-                .filter(e -> e.getTeacher().getName().toLowerCase().contains(q) ||
-                             e.getTeacher().getShortCode().toLowerCase().contains(q) ||
-                             e.getTeacher().getId().equalsIgnoreCase(q))
-                .sorted()
-                .collect(Collectors.toList());
+        if (teacherQuery == null || teacherQuery.trim().isEmpty()) return Collections.emptyList();
+        try {
+            List<TimetableEntry> results = dao.searchByTeacher(teacherQuery);
+            Collections.sort(results);
+            return results;
+        } catch (SQLException e) {
+            String q = teacherQuery.trim().toLowerCase();
+            return entries.stream()
+                    .filter(entry -> entry.getTeacher().getName().toLowerCase().contains(q) ||
+                                     entry.getTeacher().getShortCode().toLowerCase().contains(q) ||
+                                     entry.getTeacher().getId().equalsIgnoreCase(q))
+                    .sorted()
+                    .collect(Collectors.toList());
+        }
     }
 
     @Override
     public List<TimetableEntry> getEntriesBySubject(String subjectQuery) {
-        if (subjectQuery == null) return Collections.emptyList();
-        String q = subjectQuery.trim().toLowerCase();
-        return entries.stream()
-                .filter(e -> e.getSubject().getTitle().toLowerCase().contains(q) ||
-                             e.getSubject().getCode().toLowerCase().contains(q))
-                .sorted()
-                .collect(Collectors.toList());
+        if (subjectQuery == null || subjectQuery.trim().isEmpty()) return Collections.emptyList();
+        try {
+            List<TimetableEntry> results = dao.searchBySubject(subjectQuery);
+            Collections.sort(results);
+            return results;
+        } catch (SQLException e) {
+            String q = subjectQuery.trim().toLowerCase();
+            return entries.stream()
+                    .filter(entry -> entry.getSubject().getTitle().toLowerCase().contains(q) ||
+                                     entry.getSubject().getCode().toLowerCase().contains(q))
+                    .sorted()
+                    .collect(Collectors.toList());
+        }
     }
 
     @Override
     public List<Classroom> getFreeClassrooms(DayOfWeek day, TimeSlot slot) {
         if (day == null || slot == null) return new ArrayList<>(registeredClassrooms);
 
-        // Find set of classrooms booked during this day & slot
         Set<String> occupiedRoomNumbers = entries.stream()
                 .filter(e -> e.getDay() == day && e.getSlot().getSlotNumber() == slot.getSlotNumber())
                 .map(e -> e.getClassroom().getRoomNumber().toUpperCase())
                 .collect(Collectors.toSet());
 
-        // Free classrooms = registeredClassrooms - occupied
         return registeredClassrooms.stream()
                 .filter(c -> !occupiedRoomNumbers.contains(c.getRoomNumber().toUpperCase()))
                 .collect(Collectors.toList());
@@ -210,13 +284,11 @@ public class TimetableManager implements TimetableService {
     public List<Teacher> getAvailableTeachers(DayOfWeek day, TimeSlot slot) {
         if (day == null || slot == null) return new ArrayList<>(registeredTeachers);
 
-        // Find set of teacher IDs busy during this day & slot
         Set<String> busyTeacherCodes = entries.stream()
                 .filter(e -> e.getDay() == day && e.getSlot().getSlotNumber() == slot.getSlotNumber())
                 .map(e -> e.getTeacher().getShortCode().toUpperCase())
                 .collect(Collectors.toSet());
 
-        // Free teachers = registeredTeachers - busy
         return registeredTeachers.stream()
                 .filter(t -> !busyTeacherCodes.contains(t.getShortCode().toUpperCase()))
                 .collect(Collectors.toList());
@@ -269,8 +341,50 @@ public class TimetableManager implements TimetableService {
     }
 
     @Override
-    public void clearAll() {
-        entries.clear();
+    public Map<String, Integer> getTeacherWorkloadHours() throws TimetableException {
+        try {
+            return dao.getTeacherWorkloadHours();
+        } catch (SQLException e) {
+            throw new TimetableException("Database error calculating teacher workload: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void resetToDefault() throws TimetableException {
+        try {
+            dao.resetToDefaultSchedule();
+            reloadAllFromDatabase();
+        } catch (SQLException e) {
+            throw new TimetableException("Database error resetting schedule: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Generates the next unique sequential Entry ID (e.g. TT-301) based on existing DB records.
+     */
+    public String generateNextEntryId() {
+        int maxNum = 300;
+        for (TimetableEntry e : entries) {
+            String id = e.getEntryId();
+            if (id != null && id.toUpperCase().startsWith("TT-")) {
+                try {
+                    int num = Integer.parseInt(id.substring(3));
+                    if (num > maxNum) {
+                        maxNum = num;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return "TT-" + (maxNum + 1);
+    }
+
+    public DatabaseConnection getDbConnection() {
+        return dbConnection;
+    }
+
+    public TimetableDAO getDao() {
+        return dao;
     }
 
     // Catalog Accessor Methods

@@ -4,6 +4,7 @@ import com.timetable.exception.*;
 import com.timetable.model.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Interface defining timetable operations, conflict detection, search, and reporting.
@@ -12,10 +13,15 @@ import java.util.List;
 public interface TimetableService {
 
     /**
-     * Attempts to schedule a new timetable entry.
+     * Attempts to schedule a new timetable entry and persist it via JDBC.
      * Must validate against teacher, classroom, and batch clashes before adding.
      */
-    void addEntry(TimetableEntry entry) throws TeacherClashException, ClassroomClashException, BatchClashException, ValidationException;
+    void addEntry(TimetableEntry entry) throws TimetableException;
+
+    /**
+     * Updates/reschedules an existing timetable entry after verifying no conflicts occur.
+     */
+    boolean updateEntry(TimetableEntry entry) throws TimetableException;
 
     /**
      * Checks if a candidate entry causes any conflict with existing schedule.
@@ -23,14 +29,19 @@ public interface TimetableService {
     void checkConflicts(TimetableEntry entry) throws TeacherClashException, ClassroomClashException, BatchClashException;
 
     /**
-     * Removes an entry by its ID.
+     * Removes an entry by its ID from both memory and database.
      */
-    boolean removeEntry(String entryId);
+    boolean removeEntry(String entryId) throws TimetableException;
 
     /**
      * Returns all scheduled entries sorted chronologically.
      */
     List<TimetableEntry> getAllEntries();
+
+    /**
+     * Finds a specific entry by ID.
+     */
+    TimetableEntry findEntryById(String entryId);
 
     /**
      * Searches timetable by student batch ID (e.g., G-13).
@@ -68,7 +79,12 @@ public interface TimetableService {
     List<String> auditAllClashes();
 
     /**
-     * Resets/clears all schedule entries.
+     * Returns weekly lecture hours per teacher via SQL aggregate query.
      */
-    void clearAll();
+    Map<String, Integer> getTeacherWorkloadHours() throws TimetableException;
+
+    /**
+     * Resets the database schedule back to default demo data.
+     */
+    void resetToDefault() throws TimetableException;
 }

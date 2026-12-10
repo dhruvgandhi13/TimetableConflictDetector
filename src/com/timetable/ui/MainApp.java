@@ -2,58 +2,51 @@ package com.timetable.ui;
 
 import com.timetable.exception.*;
 import com.timetable.model.*;
-import com.timetable.persistence.FileStorageManager;
 import com.timetable.service.TimetableManager;
 
-import java.io.File;
+import java.sql.SQLException;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Main application console user interface.
- * Implements interactive menu, report generation, search,
- * clash detection demos, and exception handling.
+ * Implements full CRUD operations backed by JDBC, conflict prevention,
+ * SQL-powered search, free slot queries, weekly report generation,
+ * workload analytics, and instant viva demonstration scenarios.
  */
 public class MainApp {
 
-    private static final String DATA_FILE_PATH = "data/timetable_data.csv";
     private final TimetableManager manager;
     private final Scanner scanner;
-    private int nextEntryCounter = 300;
 
-    public MainApp() {
+    public MainApp() throws TimetableException {
         this.manager = new TimetableManager();
         this.scanner = new Scanner(System.in);
     }
 
     public static void main(String[] args) {
-        MainApp app = new MainApp();
-        app.start();
+        try {
+            MainApp app = new MainApp();
+            app.start();
+        } catch (TimetableException e) {
+            System.err.println("[FATAL DATABASE ERROR] " + e.getMessage());
+            System.err.println("Please verify data/db.properties and ensure JDBC driver JARs are in lib/.");
+        }
     }
 
     public void start() {
         System.out.println("============================================================================");
         System.out.println("   CHITKARA UNIVERSITY - CSE 3RD SEMESTER (BATCH 2025)");
-        System.out.println("   PROJECT: AUTOMATED TIMETABLE CONFLICT DETECTOR & SCHEDULER");
-        System.out.println("   Course Code: 25CSE0202 | Programming in Java Milestone");
+        System.out.println("   PROJECT: AUTOMATED TIMETABLE CONFLICT DETECTOR & SCHEDULER (JDBC)");
+        System.out.println("   Course Code: 25CSE0202 | Programming in Java Final Evaluation");
         System.out.println("============================================================================");
-
-        // Attempt initial data load from CSV
-        File dataFile = new File(DATA_FILE_PATH);
-        if (dataFile.exists()) {
-            try {
-                int count = FileStorageManager.importFromCSV(dataFile, manager, true);
-                System.out.println("[INFO] Successfully loaded " + count + " sessions from " + DATA_FILE_PATH);
-            } catch (Exception e) {
-                System.err.println("[WARNING] Could not load initial CSV data: " + e.getMessage());
-            }
-        } else {
-            System.out.println("[INFO] No previous data file found. Starting with empty/default catalog.");
-        }
+        System.out.println("[JDBC CONNECTED] " + manager.getDbConnection().getConnectionInfoSummary());
+        System.out.println("[INFO] Loaded " + manager.getAllEntries().size() + " scheduled sessions from database.");
 
         boolean running = true;
         while (running) {
             printMainMenu();
-            int choice = readIntInput("Enter your choice (0-9): ");
+            int choice = readIntInput("Enter your choice (0-10): ");
             System.out.println();
 
             switch (choice) {
@@ -64,34 +57,36 @@ public class MainApp {
                     handleViewTimetables();
                     break;
                 case 3:
-                    handleConflictAudit();
+                    handleUpdateEntry();
                     break;
                 case 4:
-                    handleDisplayFreeSlotsAndResources();
+                    handleDeleteEntry();
                     break;
                 case 5:
-                    handleSearchSchedules();
+                    handleConflictAudit();
                     break;
                 case 6:
-                    handleGenerateWeeklyReport();
+                    handleDisplayFreeSlotsAndResources();
                     break;
                 case 7:
-                    handleClashDemonstration();
+                    handleSearchSchedules();
                     break;
                 case 8:
-                    handleSaveToCSV();
+                    handleGenerateWeeklyReport();
                     break;
                 case 9:
-                    handleReloadFromCSV();
+                    handleClashDemonstration();
+                    break;
+                case 10:
+                    handleDatabaseStatusAndReset();
                     break;
                 case 0:
-                    System.out.println("Saving session data before exit...");
-                    autoSave();
+                    System.out.println("All changes are safely persisted in the relational database via JDBC.");
                     System.out.println("Thank you for using Automated Timetable Conflict Detector. Goodbye!");
                     running = false;
                     break;
                 default:
-                    System.out.println("[ERROR] Invalid menu choice. Please select between 0 and 9.");
+                    System.out.println("[ERROR] Invalid menu choice. Please select between 0 and 10.");
             }
             System.out.println();
         }
@@ -99,129 +94,73 @@ public class MainApp {
 
     private void printMainMenu() {
         System.out.println("----------------------------------------------------------------------------");
-        System.out.println(" MAIN MENU");
+        System.out.println(" MAIN MENU (JDBC PERSISTENCE ENABLED)");
         System.out.println("----------------------------------------------------------------------------");
-        System.out.println(" 1. Create New Schedule Entry (Conflict Check Auto-Triggered)");
-        System.out.println(" 2. View Timetables (by Batch / Teacher / Classroom)");
-        System.out.println(" 3. Run Schedule Conflict Audit (Check for Clashes)");
-        System.out.println(" 4. Display Free Slots & Available Resources (Rooms / Teachers)");
-        System.out.println(" 5. Search Schedules (by Teacher or Subject)");
-        System.out.println(" 6. Generate Weekly Timetable Grid Report (G-13 Master View)");
-        System.out.println(" 7. Instant Viva/Evaluation Clash Demonstration (Test Cases)");
-        System.out.println(" 8. Save Timetable to CSV File");
-        System.out.println(" 9. Reload Timetable from CSV File");
-        System.out.println(" 0. Exit System");
+        System.out.println("  1. Create New Schedule Entry (Conflict Check + JDBC INSERT)");
+        System.out.println("  2. View Timetables (by Batch / Teacher / Classroom / Master)");
+        System.out.println("  3. Update / Reschedule Existing Entry (Conflict Check + JDBC UPDATE)");
+        System.out.println("  4. Delete / Cancel Schedule Entry (JDBC DELETE)");
+        System.out.println("  5. Run Schedule Conflict Audit (Check for Clashes)");
+        System.out.println("  6. Display Free Slots & Available Resources (Rooms / Teachers)");
+        System.out.println("  7. Search Schedules (SQL Query by Teacher or Subject)");
+        System.out.println("  8. Generate Weekly Timetable Grid & Teacher Workload Report");
+        System.out.println("  9. Instant Viva/Evaluation Clash Demonstration (Test Cases)");
+        System.out.println(" 10. Database Diagnostics (JDBC Metadata) & Reset Demo Data");
+        System.out.println("  0. Exit System");
         System.out.println("----------------------------------------------------------------------------");
     }
 
     // =========================================================================
-    // FEATURE 1: Add New Entry with Conflict Prevention
+    // FEATURE 1 (CREATE): Add New Entry with Conflict Prevention + JDBC INSERT
     // =========================================================================
     private void handleAddNewEntry() {
         System.out.println("=== CREATE NEW SCHEDULE ENTRY ===");
 
-        System.out.println("Select Day:");
-        DayOfWeek[] days = DayOfWeek.values();
-        for (int i = 0; i < days.length; i++) {
-            System.out.printf(" %d. %s (%s)\n", (i + 1), days[i].getFullName(), days[i].getShortName());
-        }
-        int dayChoice = readIntInput("Enter day number (1-5): ");
-        if (dayChoice < 1 || dayChoice > days.length) {
-            System.out.println("[ERROR] Invalid day selected.");
-            return;
-        }
-        DayOfWeek selectedDay = days[dayChoice - 1];
+        DayOfWeek selectedDay = promptDay();
+        if (selectedDay == null) return;
 
-        System.out.println("\nSelect Time Slot:");
-        List<TimeSlot> slots = manager.getStandardTimeSlots();
-        for (TimeSlot ts : slots) {
-            System.out.printf(" %d. %s\n", ts.getSlotNumber(), ts.getTimeRange());
-        }
-        int slotChoice = readIntInput("Enter slot number (1-7): ");
-        TimeSlot selectedSlot = manager.findTimeSlotByNumber(slotChoice);
-        if (selectedSlot == null) {
-            System.out.println("[ERROR] Invalid time slot selected.");
-            return;
-        }
+        TimeSlot selectedSlot = promptSlot();
+        if (selectedSlot == null) return;
 
-        System.out.println("\nSelect Subject:");
-        List<Subject> subjects = manager.getRegisteredSubjects();
-        for (int i = 0; i < subjects.size(); i++) {
-            System.out.printf(" %d. %s (%s)\n", (i + 1), subjects.get(i).getTitle(), subjects.get(i).getCode());
-        }
-        int subChoice = readIntInput("Enter subject choice (1-" + subjects.size() + "): ");
-        if (subChoice < 1 || subChoice > subjects.size()) {
-            System.out.println("[ERROR] Invalid subject selected.");
-            return;
-        }
-        Subject selectedSubject = subjects.get(subChoice - 1);
+        Subject selectedSubject = promptSubject();
+        if (selectedSubject == null) return;
 
-        System.out.println("\nSelect Teacher:");
-        List<Teacher> teachers = manager.getRegisteredTeachers();
-        for (int i = 0; i < teachers.size(); i++) {
-            System.out.printf(" %d. %s [%s]\n", (i + 1), teachers.get(i).getName(), teachers.get(i).getShortCode());
-        }
-        int teachChoice = readIntInput("Enter teacher choice (1-" + teachers.size() + "): ");
-        if (teachChoice < 1 || teachChoice > teachers.size()) {
-            System.out.println("[ERROR] Invalid teacher selected.");
-            return;
-        }
-        Teacher selectedTeacher = teachers.get(teachChoice - 1);
+        Teacher selectedTeacher = promptTeacher();
+        if (selectedTeacher == null) return;
 
-        System.out.println("\nSelect Classroom:");
-        List<Classroom> rooms = manager.getRegisteredClassrooms();
-        for (int i = 0; i < rooms.size(); i++) {
-            System.out.printf(" %d. Room %s (%s, Cap: %d)\n", (i + 1), rooms.get(i).getRoomNumber(),
-                    rooms.get(i).getBlock(), rooms.get(i).getCapacity());
-        }
-        int roomChoice = readIntInput("Enter classroom choice (1-" + rooms.size() + "): ");
-        if (roomChoice < 1 || roomChoice > rooms.size()) {
-            System.out.println("[ERROR] Invalid classroom selected.");
-            return;
-        }
-        Classroom selectedRoom = rooms.get(roomChoice - 1);
+        Classroom selectedRoom = promptClassroom();
+        if (selectedRoom == null) return;
 
-        System.out.println("\nSelect Student Batch:");
-        List<StudentBatch> batches = manager.getRegisteredBatches();
-        for (int i = 0; i < batches.size(); i++) {
-            System.out.printf(" %d. Batch %s (Sem %d)\n", (i + 1), batches.get(i).getBatchId(), batches.get(i).getSemester());
-        }
-        int batchChoice = readIntInput("Enter batch choice (1-" + batches.size() + "): ");
-        if (batchChoice < 1 || batchChoice > batches.size()) {
-            System.out.println("[ERROR] Invalid batch selected.");
-            return;
-        }
-        StudentBatch selectedBatch = batches.get(batchChoice - 1);
+        StudentBatch selectedBatch = promptBatch();
+        if (selectedBatch == null) return;
 
-        String entryId = "TT-" + (++nextEntryCounter);
-        TimetableEntry newEntry = new TimetableEntry(entryId, selectedDay, selectedSlot, 
+        String entryId = manager.generateNextEntryId();
+        TimetableEntry newEntry = new TimetableEntry(entryId, selectedDay, selectedSlot,
                 selectedSubject, selectedTeacher, selectedRoom, selectedBatch);
 
-        // Attempt insertion inside a try-catch block to demonstrate multi-catch and custom exception handling
         try {
             manager.addEntry(newEntry);
-            System.out.println("\n>>> SUCCESS: Session scheduled successfully!");
+            System.out.println("\n>>> SUCCESS: Session scheduled and persisted to database!");
             System.out.println("    " + newEntry);
         } catch (TeacherClashException e) {
             System.out.println("\n>>> [CONFLICT DETECTED - TEACHER CLASH]");
             System.out.println("    Reason: " + e.getMessage());
-            System.out.println("    Action: Request rejected. Teacher cannot be in two places at once.");
+            System.out.println("    Action: Request rejected. Database unchanged.");
         } catch (ClassroomClashException e) {
             System.out.println("\n>>> [CONFLICT DETECTED - CLASSROOM CLASH]");
             System.out.println("    Reason: " + e.getMessage());
-            System.out.println("    Action: Request rejected. Classroom is already occupied.");
+            System.out.println("    Action: Request rejected. Database unchanged.");
         } catch (BatchClashException e) {
             System.out.println("\n>>> [CONFLICT DETECTED - BATCH CLASH]");
             System.out.println("    Reason: " + e.getMessage());
-            System.out.println("    Action: Request rejected. Batch already has an active lecture.");
-        } catch (ValidationException e) {
-            System.out.println("\n>>> [VALIDATION ERROR]");
-            System.out.println("    Reason: " + e.getMessage());
+            System.out.println("    Action: Request rejected. Database unchanged.");
+        } catch (TimetableException e) {
+            System.out.println("\n>>> [ERROR]: " + e.getMessage());
         }
     }
 
     // =========================================================================
-    // FEATURE 2: View Timetables (Batch / Teacher / Room)
+    // FEATURE 2 (READ): View Timetables (Batch / Teacher / Room)
     // =========================================================================
     private void handleViewTimetables() {
         System.out.println("=== VIEW TIMETABLES ===");
@@ -231,8 +170,8 @@ public class MainApp {
         System.out.println("4. View All Scheduled Sessions");
         int subChoice = readIntInput("Select view mode (1-4): ");
 
-        List<TimetableEntry> result = new ArrayList<>();
-        String headerTitle = "";
+        List<TimetableEntry> result;
+        String headerTitle;
 
         switch (subChoice) {
             case 1:
@@ -253,7 +192,7 @@ public class MainApp {
                 result = manager.getAllEntries().stream()
                         .filter(e -> e.getClassroom().getRoomNumber().equalsIgnoreCase(room))
                         .sorted()
-                        .collect(java.util.stream.Collectors.toList());
+                        .collect(Collectors.toList());
                 headerTitle = "ROOM OCCUPANCY FOR: " + room.toUpperCase();
                 break;
             case 4:
@@ -269,11 +208,97 @@ public class MainApp {
     }
 
     // =========================================================================
-    // FEATURE 3: Schedule Conflict Audit
+    // FEATURE 3 (UPDATE): Reschedule Existing Entry via JDBC UPDATE
+    // =========================================================================
+    private void handleUpdateEntry() {
+        System.out.println("=== UPDATE / RESCHEDULE EXISTING ENTRY ===");
+        System.out.print("Enter Entry ID to reschedule (e.g. TT-101): ");
+        String entryId = scanner.nextLine().trim();
+
+        TimetableEntry existing = manager.findEntryById(entryId);
+        if (existing == null) {
+            System.out.println("[ERROR] No entry found with ID: " + entryId);
+            return;
+        }
+
+        System.out.println("Current Entry: " + existing);
+        System.out.println("\nEnter new Day & Time Slot (or re-select existing values):");
+        DayOfWeek newDay = promptDay();
+        if (newDay == null) return;
+
+        TimeSlot newSlot = promptSlot();
+        if (newSlot == null) return;
+
+        Teacher newTeacher = promptTeacher();
+        if (newTeacher == null) return;
+
+        Classroom newRoom = promptClassroom();
+        if (newRoom == null) return;
+
+        TimetableEntry updated = new TimetableEntry(
+                existing.getEntryId(),
+                newDay,
+                newSlot,
+                existing.getSubject(),
+                newTeacher,
+                newRoom,
+                existing.getBatch()
+        );
+
+        try {
+            if (manager.updateEntry(updated)) {
+                System.out.println("\n>>> SUCCESS: Entry " + existing.getEntryId() + " rescheduled in database!");
+                System.out.println("    Updated: " + updated);
+            } else {
+                System.out.println("[WARNING] Entry could not be updated.");
+            }
+        } catch (TeacherClashException | ClassroomClashException | BatchClashException e) {
+            System.out.println("\n>>> [RESCHEDULE REJECTED - CONFLICT DETECTED]");
+            System.out.println("    Reason: " + e.getMessage());
+        } catch (TimetableException e) {
+            System.out.println("[ERROR] " + e.getMessage());
+        }
+    }
+
+    // =========================================================================
+    // FEATURE 4 (DELETE): Cancel/Remove Schedule Entry via JDBC DELETE
+    // =========================================================================
+    private void handleDeleteEntry() {
+        System.out.println("=== DELETE / CANCEL SCHEDULE ENTRY ===");
+        System.out.print("Enter Entry ID to delete (e.g. TT-205): ");
+        String entryId = scanner.nextLine().trim();
+
+        TimetableEntry existing = manager.findEntryById(entryId);
+        if (existing == null) {
+            System.out.println("[ERROR] No entry found with ID: " + entryId);
+            return;
+        }
+
+        System.out.println("Found: " + existing);
+        System.out.print("Confirm deletion from database? (y/n): ");
+        String confirm = scanner.nextLine().trim();
+        if (!confirm.equalsIgnoreCase("y") && !confirm.equalsIgnoreCase("yes")) {
+            System.out.println("[INFO] Deletion cancelled.");
+            return;
+        }
+
+        try {
+            if (manager.removeEntry(entryId)) {
+                System.out.println(">>> SUCCESS: Entry " + existing.getEntryId() + " removed from database.");
+            } else {
+                System.out.println("[ERROR] Could not remove entry.");
+            }
+        } catch (TimetableException e) {
+            System.out.println("[ERROR] " + e.getMessage());
+        }
+    }
+
+    // =========================================================================
+    // FEATURE 5: Schedule Conflict Audit
     // =========================================================================
     private void handleConflictAudit() {
         System.out.println("=== SCHEDULE CONFLICT AUDIT ENGINE ===");
-        System.out.println("Scanning current schedule for double-bookings across teachers, rooms, and batches...");
+        System.out.println("Scanning database schedule for double-bookings across teachers, rooms, and batches...");
         List<String> clashes = manager.auditAllClashes();
 
         if (clashes.isEmpty()) {
@@ -288,7 +313,7 @@ public class MainApp {
     }
 
     // =========================================================================
-    // FEATURE 4: Display Free Time Slots & Available Resources
+    // FEATURE 6: Display Free Time Slots & Available Resources
     // =========================================================================
     private void handleDisplayFreeSlotsAndResources() {
         System.out.println("=== FREE TIME SLOTS & RESOURCE AVAILABILITY ===");
@@ -301,13 +326,9 @@ public class MainApp {
             case 1: {
                 System.out.print("Enter Batch ID (e.g. G-13): ");
                 String batchId = scanner.nextLine().trim();
-                System.out.println("Select Day (1: Mon, 2: Tue, 3: Wed, 4: Thu, 5: Fri): ");
-                int dayNum = readIntInput("Day (1-5): ");
-                if (dayNum < 1 || dayNum > 5) {
-                    System.out.println("[ERROR] Invalid day.");
-                    return;
-                }
-                DayOfWeek day = DayOfWeek.values()[dayNum - 1];
+                DayOfWeek day = promptDay();
+                if (day == null) return;
+
                 List<TimeSlot> freeSlots = manager.getFreeSlotsForBatch(batchId, day);
                 System.out.printf("\nFree / Open Slots for Batch %s on %s:\n", batchId.toUpperCase(), day.getFullName());
                 if (freeSlots.isEmpty()) {
@@ -331,7 +352,7 @@ public class MainApp {
                     System.out.println("  (All registered classrooms are currently occupied.)");
                 } else {
                     for (Classroom c : freeRooms) {
-                        System.out.printf("  [AVAILABLE] Room %-7s | %-16s | Capacity: %d\n",
+                        System.out.printf("  [AVAILABLE] Room %-7s | %-18s | Capacity: %d\n",
                                 c.getRoomNumber(), c.getBlock(), c.getCapacity());
                     }
                 }
@@ -361,10 +382,10 @@ public class MainApp {
     }
 
     // =========================================================================
-    // FEATURE 5: Search Schedules by Teacher or Subject
+    // FEATURE 7: Search Schedules via JDBC Parameterized SQL Queries
     // =========================================================================
     private void handleSearchSchedules() {
-        System.out.println("=== SEARCH SCHEDULES ===");
+        System.out.println("=== SEARCH SCHEDULES (SQL PARAMETERIZED QUERY) ===");
         System.out.println("1. Search by Teacher (e.g. Dr.SKD, Dr.SS, Dr.SB)");
         System.out.println("2. Search by Subject (e.g. JAVA, DBMS, CN, FEE-II)");
         int choice = readIntInput("Choose search criteria (1-2): ");
@@ -373,19 +394,19 @@ public class MainApp {
             System.out.print("Enter teacher name or code: ");
             String q = scanner.nextLine().trim();
             List<TimetableEntry> matches = manager.getEntriesByTeacher(q);
-            printEntriesTable("SEARCH RESULTS FOR TEACHER: " + q, matches);
+            printEntriesTable("SQL SEARCH RESULTS FOR TEACHER: " + q, matches);
         } else if (choice == 2) {
             System.out.print("Enter subject title or code: ");
             String q = scanner.nextLine().trim();
             List<TimetableEntry> matches = manager.getEntriesBySubject(q);
-            printEntriesTable("SEARCH RESULTS FOR SUBJECT: " + q, matches);
+            printEntriesTable("SQL SEARCH RESULTS FOR SUBJECT: " + q, matches);
         } else {
             System.out.println("[ERROR] Invalid search choice.");
         }
     }
 
     // =========================================================================
-    // FEATURE 6: Generate Weekly Timetable Grid Report
+    // FEATURE 8: Generate Weekly Timetable Grid & Workload Summary Report
     // =========================================================================
     private void handleGenerateWeeklyReport() {
         System.out.print("Enter Batch ID for Weekly Grid Report (Default 'G-13'): ");
@@ -400,23 +421,22 @@ public class MainApp {
             return;
         }
 
-        System.out.println("\n" + "=".repeat(105));
-        System.out.printf("  WEEKLY TIMETABLE GRID: BATCH %s | CHITKARA UNIVERSITY\n", batchId.toUpperCase());
-        System.out.println("=".repeat(105));
+        System.out.println("\n" + "=".repeat(119));
+        System.out.printf("  WEEKLY TIMETABLE GRID: BATCH %s | CHITKARA UNIVERSITY (Total Sessions: %d)\n",
+                batchId.toUpperCase(), batchEntries.size());
+        System.out.println("=".repeat(119));
 
-        // Build grid table: 5 rows (Mon-Fri) x 7 columns (Slots 1 to 7)
         Map<String, TimetableEntry> gridMap = new HashMap<>();
         for (TimetableEntry e : batchEntries) {
             String key = e.getDay().getShortName() + "-" + e.getSlot().getSlotNumber();
             gridMap.put(key, e);
         }
 
-        // Header Row
-        System.out.printf("%-5s | %-12s | %-12s | %-12s | %-12s | %-12s | %-12s | %-12s |\n",
+        System.out.printf("%-5s | %-14s | %-14s | %-14s | %-14s | %-14s | %-14s | %-14s |\n",
                 "DAY", "SLOT 1", "SLOT 2", "SLOT 3", "SLOT 4", "SLOT 5", "SLOT 6", "SLOT 7");
-        System.out.printf("%-5s | %-12s | %-12s | %-12s | %-12s | %-12s | %-12s | %-12s |\n",
+        System.out.printf("%-5s | %-14s | %-14s | %-14s | %-14s | %-14s | %-14s | %-14s |\n",
                 "", "09:10-10:00", "10:00-10:50", "10:50-11:40", "11:40-12:30", "12:30-01:20", "01:20-02:10", "02:10-03:00");
-        System.out.println("-".repeat(105));
+        System.out.println("-".repeat(119));
 
         for (DayOfWeek day : DayOfWeek.values()) {
             StringBuilder row = new StringBuilder();
@@ -426,25 +446,35 @@ public class MainApp {
                 String key = day.getShortName() + "-" + slotNum;
                 TimetableEntry entry = gridMap.get(key);
                 if (entry != null) {
-                    // E.g. "JAVA [SKD]"
                     String cell = entry.getSubject().getTitle() + " (" + entry.getTeacher().getShortCode() + ")";
-                    if (cell.length() > 12) cell = cell.substring(0, 12);
-                    row.append(String.format("%-12s | ", cell));
+                    if (cell.length() > 14) cell = cell.substring(0, 14);
+                    row.append(String.format("%-14s | ", cell));
                 } else {
                     if (slotNum == 5) {
-                        row.append(String.format("%-12s | ", "[ BREAK ]"));
+                        row.append(String.format("%-14s | ", "[ BREAK ]"));
                     } else {
-                        row.append(String.format("%-12s | ", "- - -"));
+                        row.append(String.format("%-14s | ", "- - -"));
                     }
                 }
             }
             System.out.println(row);
         }
-        System.out.println("=".repeat(105));
+        System.out.println("=".repeat(119));
+
+        // Teacher Workload Summary via SQL GROUP BY + COUNT
+        try {
+            System.out.println("\n--- FACULTY WEEKLY WORKLOAD SUMMARY (SQL GROUP BY QUERY) ---");
+            Map<String, Integer> workload = manager.getTeacherWorkloadHours();
+            for (Map.Entry<String, Integer> w : workload.entrySet()) {
+                System.out.printf("  %-35s : %d hrs/week\n", w.getKey(), w.getValue());
+            }
+        } catch (TimetableException e) {
+            System.out.println("[WARNING] Could not compute workload summary: " + e.getMessage());
+        }
     }
 
     // =========================================================================
-    // FEATURE 7: Instant Viva/Evaluation Demonstration Engine
+    // FEATURE 9: Instant Viva/Evaluation Demonstration Engine
     // =========================================================================
     private void handleClashDemonstration() {
         System.out.println("============================================================================");
@@ -454,7 +484,7 @@ public class MainApp {
         System.out.println(" 1. DEMO: Teacher Double-Booking Clash (Dr.SKD scheduled twice on Mon Slot 1)");
         System.out.println(" 2. DEMO: Classroom Double-Booking Clash (TG-203 double-booked on Tue Slot 1)");
         System.out.println(" 3. DEMO: Student Batch Clash (Batch G-13 double-booked on Wed Slot 1)");
-        System.out.println(" 4. DEMO: Successful Non-Conflicting Scheduling (Batch G-15 in TG-301)");
+        System.out.println(" 4. DEMO: Successful Non-Conflicting JDBC Insert (Batch G-15 in TG-301)");
         int testCase = readIntInput("Enter test scenario (1-4): ");
 
         switch (testCase) {
@@ -534,23 +564,26 @@ public class MainApp {
                 break;
             }
             case 4: {
-                System.out.println("\n[TEST SCENARIO 4: NO CLASH / SUCCESSFUL SCHEDULING]");
-                System.out.println("Context: Wednesday Slot 2 has free teachers and rooms.");
-                System.out.println("Action: Assigning Dr. AK to teach DBMS to Batch G-15 in Room TG-301 at Wednesday Slot 2...");
+                System.out.println("\n[TEST SCENARIO 4: NO CLASH / SUCCESSFUL JDBC SCHEDULING]");
+                System.out.println("Context: Er. PS, Room TG-301, and Batch G-15 are all free on Wednesday Slot 2.");
+                System.out.println("Action: Assigning Er. PS to teach DBMS to Batch G-15 in Room TG-301 at Wednesday Slot 2...");
 
-                Teacher drAk = manager.findTeacherByShortCode("Dr.AK");
+                Teacher erPs = manager.findTeacherByShortCode("Er.PS");
                 Classroom room301 = manager.findClassroomByNumber("TG-301");
                 Subject dbms = manager.findSubjectByTitleOrCode("DBMS");
                 StudentBatch batch15 = manager.findBatchById("G-15");
                 TimeSlot slot2 = manager.findTimeSlotByNumber(2);
 
-                TimetableEntry validEntry = new TimetableEntry("DEMO-OK-101", DayOfWeek.WEDNESDAY, slot2, dbms, drAk, room301, batch15);
-
                 try {
+                    // Clean up previous demo run if present so demo is repeatable
+                    if (manager.findEntryById("DEMO-OK-101") != null) {
+                        manager.removeEntry("DEMO-OK-101");
+                    }
+                    TimetableEntry validEntry = new TimetableEntry("DEMO-OK-101", DayOfWeek.WEDNESDAY, slot2, dbms, erPs, room301, batch15);
                     manager.addEntry(validEntry);
-                    System.out.println(">>> SCHEDULING CONFIRMED: No conflicts found!");
+                    System.out.println(">>> SCHEDULING CONFIRMED: No conflicts found! Saved to JDBC Database.");
                     System.out.println("    " + validEntry);
-                    System.out.println(">>> RESULT: Entry safely added to schedule.");
+                    System.out.println(">>> VERIFYING VIA JDBC SELECT: " + manager.getDao().findByEntryId("DEMO-OK-101"));
                 } catch (Exception e) {
                     System.out.println("[ERROR]: " + e.getMessage());
                 }
@@ -562,30 +595,35 @@ public class MainApp {
     }
 
     // =========================================================================
-    // FEATURE 8 & 9: Persistence (Save / Reload CSV)
+    // FEATURE 10: JDBC Database Diagnostics & Reset Demo Data
     // =========================================================================
-    private void handleSaveToCSV() {
+    private void handleDatabaseStatusAndReset() {
+        System.out.println("=== JDBC DATABASE DIAGNOSTICS & MANAGEMENT ===");
+        System.out.println("Connection Info : " + manager.getDbConnection().getConnectionInfoSummary());
         try {
-            FileStorageManager.exportToCSV(manager.getAllEntries(), new File(DATA_FILE_PATH));
-            System.out.println(">>> SUCCESS: " + manager.getAllEntries().size() + " records exported to " + DATA_FILE_PATH);
-        } catch (Exception e) {
-            System.err.println("[ERROR] Failed to save CSV: " + e.getMessage());
+            System.out.println("Table Row Counts:");
+            System.out.println("  - teachers          : " + manager.getDao().countRows("teachers"));
+            System.out.println("  - classrooms        : " + manager.getDao().countRows("classrooms"));
+            System.out.println("  - subjects          : " + manager.getDao().countRows("subjects"));
+            System.out.println("  - student_batches   : " + manager.getDao().countRows("student_batches"));
+            System.out.println("  - time_slots        : " + manager.getDao().countRows("time_slots"));
+            System.out.println("  - timetable_entries : " + manager.getDao().countRows("timetable_entries"));
+        } catch (SQLException e) {
+            System.out.println("[ERROR] Could not query table counts: " + e.getMessage());
         }
-    }
 
-    private void handleReloadFromCSV() {
-        try {
-            int count = FileStorageManager.importFromCSV(new File(DATA_FILE_PATH), manager, true);
-            System.out.println(">>> SUCCESS: Timetable reset and reloaded with " + count + " sessions from " + DATA_FILE_PATH);
-        } catch (Exception e) {
-            System.err.println("[ERROR] Failed to reload CSV: " + e.getMessage());
-        }
-    }
-
-    private void autoSave() {
-        try {
-            FileStorageManager.exportToCSV(manager.getAllEntries(), new File(DATA_FILE_PATH));
-        } catch (Exception ignored) {
+        System.out.println("\nOptions:");
+        System.out.println(" 1. Reset Schedule to Default Chitkara G-13 / G-14 Demo Data");
+        System.out.println(" 0. Back to Main Menu");
+        int sub = readIntInput("Enter option: ");
+        if (sub == 1) {
+            try {
+                manager.resetToDefault();
+                System.out.println(">>> SUCCESS: Database schedule reset and reloaded ("
+                        + manager.getAllEntries().size() + " sessions).");
+            } catch (TimetableException e) {
+                System.out.println("[ERROR] Reset failed: " + e.getMessage());
+            }
         }
     }
 
@@ -617,24 +655,89 @@ public class MainApp {
     }
 
     private DayOfWeek promptDay() {
-        System.out.println("Select Day (1: Mon, 2: Tue, 3: Wed, 4: Thu, 5: Fri): ");
-        int d = readIntInput("Day: ");
-        if (d < 1 || d > 5) {
-            System.out.println("[ERROR] Invalid day.");
+        System.out.println("Select Day:");
+        DayOfWeek[] days = DayOfWeek.values();
+        for (int i = 0; i < days.length; i++) {
+            System.out.printf(" %d. %s (%s)\n", (i + 1), days[i].getFullName(), days[i].getShortName());
+        }
+        int d = readIntInput("Enter day number (1-5): ");
+        if (d < 1 || d > days.length) {
+            System.out.println("[ERROR] Invalid day selected.");
             return null;
         }
-        return DayOfWeek.values()[d - 1];
+        return days[d - 1];
     }
 
     private TimeSlot promptSlot() {
-        System.out.println("Select Slot (1 to 7): ");
-        int s = readIntInput("Slot number: ");
+        System.out.println("\nSelect Time Slot:");
+        List<TimeSlot> slots = manager.getStandardTimeSlots();
+        for (TimeSlot ts : slots) {
+            System.out.printf(" %d. %s\n", ts.getSlotNumber(), ts.getTimeRange());
+        }
+        int s = readIntInput("Enter slot number (1-7): ");
         TimeSlot slot = manager.findTimeSlotByNumber(s);
         if (slot == null) {
             System.out.println("[ERROR] Invalid slot number.");
             return null;
         }
         return slot;
+    }
+
+    private Subject promptSubject() {
+        System.out.println("\nSelect Subject:");
+        List<Subject> subjects = manager.getRegisteredSubjects();
+        for (int i = 0; i < subjects.size(); i++) {
+            System.out.printf(" %d. %s (%s)\n", (i + 1), subjects.get(i).getTitle(), subjects.get(i).getCode());
+        }
+        int subChoice = readIntInput("Enter subject choice (1-" + subjects.size() + "): ");
+        if (subChoice < 1 || subChoice > subjects.size()) {
+            System.out.println("[ERROR] Invalid subject selected.");
+            return null;
+        }
+        return subjects.get(subChoice - 1);
+    }
+
+    private Teacher promptTeacher() {
+        System.out.println("\nSelect Teacher:");
+        List<Teacher> teachers = manager.getRegisteredTeachers();
+        for (int i = 0; i < teachers.size(); i++) {
+            System.out.printf(" %d. %s [%s]\n", (i + 1), teachers.get(i).getName(), teachers.get(i).getShortCode());
+        }
+        int teachChoice = readIntInput("Enter teacher choice (1-" + teachers.size() + "): ");
+        if (teachChoice < 1 || teachChoice > teachers.size()) {
+            System.out.println("[ERROR] Invalid teacher selected.");
+            return null;
+        }
+        return teachers.get(teachChoice - 1);
+    }
+
+    private Classroom promptClassroom() {
+        System.out.println("\nSelect Classroom:");
+        List<Classroom> rooms = manager.getRegisteredClassrooms();
+        for (int i = 0; i < rooms.size(); i++) {
+            System.out.printf(" %d. Room %s (%s, Cap: %d)\n", (i + 1), rooms.get(i).getRoomNumber(),
+                    rooms.get(i).getBlock(), rooms.get(i).getCapacity());
+        }
+        int roomChoice = readIntInput("Enter classroom choice (1-" + rooms.size() + "): ");
+        if (roomChoice < 1 || roomChoice > rooms.size()) {
+            System.out.println("[ERROR] Invalid classroom selected.");
+            return null;
+        }
+        return rooms.get(roomChoice - 1);
+    }
+
+    private StudentBatch promptBatch() {
+        System.out.println("\nSelect Student Batch:");
+        List<StudentBatch> batches = manager.getRegisteredBatches();
+        for (int i = 0; i < batches.size(); i++) {
+            System.out.printf(" %d. Batch %s (Sem %d)\n", (i + 1), batches.get(i).getBatchId(), batches.get(i).getSemester());
+        }
+        int batchChoice = readIntInput("Enter batch choice (1-" + batches.size() + "): ");
+        if (batchChoice < 1 || batchChoice > batches.size()) {
+            System.out.println("[ERROR] Invalid batch selected.");
+            return null;
+        }
+        return batches.get(batchChoice - 1);
     }
 
     private int readIntInput(String prompt) {

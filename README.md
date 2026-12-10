@@ -1,32 +1,37 @@
-# Automated Timetable Conflict Detector & Scheduler
+# Automated Timetable Conflict Detector & Scheduler (JDBC Edition)
 **Course:** Programming in Java (25CSE0202)  
-**Academic Milestone:** Continuous Evaluation 3 - Project Milestone  
+**Academic Milestone:** Final Evaluation — Full JDBC Relational Persistence  
 **Target Context:** Chitkara University Institute of Engineering & Technology (BE CSE, 3rd Sem, Batch 2025)  
-**Student Batch:** Group G-13  
+**Project Group:** G13-PID-11 (Target Cohort: Group G-13)  
 
 ---
 
 ## 1. Problem Statement
-In higher education institutions, manual scheduling of lecture timetables frequently results in resource conflicts—such as faculty members being assigned to two different rooms simultaneously (**Teacher Clash**), multiple cohorts competing for the same lecture hall (**Classroom Clash**), or student groups being scheduled for two subjects at the exact same hour (**Batch Clash**). 
+In higher education institutions, manual scheduling of lecture timetables frequently results in resource conflicts—such as faculty members being assigned to two different rooms simultaneously (**Teacher Clash**), multiple cohorts competing for the same lecture hall (**Classroom Clash**), or student groups being scheduled for two subjects at the exact same hour (**Batch Clash**).
 
-The **Automated Timetable Conflict Detector** is an object-oriented Java system that enforces strict validation rules during course scheduling, audits existing schedules for collisions, dynamically reports available resources (free classrooms and faculty), and generates formatted weekly timetable grids.
+The **Automated Timetable Conflict Detector** is an object-oriented Java application backed by **JDBC relational database persistence**. It enforces strict conflict-detection rules before persisting sessions, supports complete **CRUD** (Create, Read, Update, Delete) via `PreparedStatement`, executes parameterized SQL searches and workload aggregates, dynamically discovers available rooms/faculty, and generates formatted weekly timetable grids.
 
 ---
 
 ## 2. Key Features
-1. **Interactive Timetable Creation & Editing:** Schedule sessions connecting Day, Period Slot, Subject, Teacher, Classroom, and Student Batch.
-2. **Deterministic Conflict Detection Engine:**
-   - **Teacher Clash Detection:** Instantly throws `TeacherClashException` if a faculty member is assigned to multiple classes simultaneously.
-   - **Classroom Clash Detection:** Throws `ClassroomClashException` if a lecture hall/lab is double-booked.
-   - **Batch Clash Detection:** Throws `BatchClashException` if a student cohort has overlapping lectures.
-3. **Free Time Slot & Resource Discovery:**
-   - Identify unoccupied classrooms for any day and time slot.
-   - List available (non-teaching) teachers for any slot.
-   - Display free hours in a student batch's weekly schedule.
-4. **Search Functionality:** Filter scheduled sessions by faculty code/name or subject title/code.
-5. **Formatted Weekly Timetable Report:** ASCII grid visualization matching Chitkara University's official 7-slot schedule format.
-6. **File Persistence:** Complete import/export functionality using CSV character streams (`BufferedReader`, `BufferedWriter`, try-with-resources).
-7. **Instant Viva / Evaluation Demonstration Mode:** Pre-configured scenarios to demonstrate all 3 clash cases and 1 successful allocation in 5 seconds.
+1. **Full JDBC Relational Persistence (`com.timetable.db`):**
+   - 6 normalized SQL tables (`teachers`, `classrooms`, `subjects`, `student_batches`, `time_slots`, `timetable_entries`) with `PRIMARY KEY`, `FOREIGN KEY`, and `UNIQUE` constraints.
+   - Supports **SQLite JDBC** (zero-setup embedded DB by default) and **MySQL 8.0** via `data/db.properties` + `data/schema_mysql.sql`.
+2. **Complete CRUD Operations:**
+   - **Create:** Schedule new sessions with real-time clash validation + JDBC `INSERT`.
+   - **Read:** View schedules by Student Batch, Teacher, Classroom, or Master list via SQL `JOIN` & `ResultSet` object mapping.
+   - **Update:** Reschedule existing sessions with conflict checking + JDBC `UPDATE`.
+   - **Delete:** Cancel/remove sessions via JDBC `DELETE`.
+3. **Deterministic Conflict Detection Engine:**
+   - **Teacher Clash Detection:** Throws `TeacherClashException` on faculty double-booking.
+   - **Classroom Clash Detection:** Throws `ClassroomClashException` on room collisions.
+   - **Batch Clash Detection:** Throws `BatchClashException` on student cohort overlaps.
+4. **Free Time Slot & Resource Discovery:**
+   - Query unoccupied classrooms, available teachers, and free student batch slots for any day/period.
+5. **SQL Search & Workload Analytics:**
+   - Parameterized `LIKE` search by teacher or subject, plus faculty weekly hours summary using SQL `GROUP BY` and `COUNT`.
+6. **Formatted Weekly Timetable Report & Viva Demo Mode:**
+   - 5×7 ASCII weekly grid matching Chitkara University's Group G-13 schedule + 1-click clash demo cases.
 
 ---
 
@@ -35,35 +40,28 @@ The **Automated Timetable Conflict Detector** is an object-oriented Java system 
 ```
 TimetableConflictDetector/
 ├── bin/                             # Compiled bytecode (.class files)
+├── lib/                             # JDBC Drivers (sqlite-jdbc, mysql-connector-j, slf4j)
 ├── data/
-│   └── timetable_data.csv           # Persistent schedule data (Pre-loaded with G-13)
+│   ├── db.properties                # JDBC configuration (SQLite default / MySQL ready)
+│   ├── schema_mysql.sql             # MySQL 8.0 relational schema script
+│   └── timetable.db                 # Auto-created SQLite relational database
 ├── src/
 │   └── com/
 │       └── timetable/
-│           ├── model/
-│           │   ├── DayOfWeek.java           # Working days enum (Mo, Tu, We, Th, Fr)
-│           │   ├── TimeSlot.java            # Discrete periods 1 to 7
-│           │   ├── Person.java              # Abstract base class (Abstraction/Inheritance)
-│           │   ├── Teacher.java             # Faculty member entity (extends Person)
-│           │   ├── StudentBatch.java        # Cohort entity (e.g., G-13, G-14)
-│           │   ├── Classroom.java           # Room/Lab entity (capacity, block)
-│           │   ├── Subject.java             # Course details (credits, code, title)
-│           │   └── TimetableEntry.java      # Session model (implements Comparable)
-│           ├── exception/
-│           │   ├── TimetableException.java         # Base custom checked exception
-│           │   ├── TeacherClashException.java      # Custom teacher collision exception
-│           │   ├── ClassroomClashException.java    # Custom room collision exception
-│           │   ├── BatchClashException.java        # Custom student clash exception
-│           │   └── ValidationException.java        # Input parameter validation exception
+│           ├── model/               # OOP Domain Entities (Person, Teacher, Classroom, Subject, StudentBatch, TimeSlot, TimetableEntry)
+│           ├── exception/           # Custom Checked Exceptions (TimetableException, Teacher/Classroom/BatchClashException)
+│           ├── db/
+│           │   ├── DatabaseConnection.java  # DriverManager, properties loader, DatabaseMetaData
+│           │   └── TimetableDAO.java        # Statement, PreparedStatement CRUD, ResultSet mapping, Transactions
 │           ├── service/
-│           │   ├── TimetableService.java    # Interface defining business operations
-│           │   └── TimetableManager.java    # Core conflict detection and search engine
-│           ├── persistence/
-│           │   └── FileStorageManager.java  # CSV file I/O with try-with-resources
+│           │   ├── TimetableService.java    # Business interface contract
+│           │   └── TimetableManager.java    # Conflict engine, Stream queries & JDBC orchestration
 │           ├── ui/
-│           │   └── MainApp.java             # Console menu, tables, and interaction
+│           │   └── MainApp.java             # Interactive CLI menu, weekly grid & viva demos
 │           └── test/
-│               └── TimetableVerificationTest.java # Automated test runner (9 test cases)
+│               └── TimetableVerificationTest.java # 10-case automated JDBC verification suite
+├── run.bat                          # 1-click compile & launch application
+├── test.bat                         # 1-click compile & run 10 JDBC tests
 └── README.md
 ```
 
@@ -73,54 +71,39 @@ TimetableConflictDetector/
 
 | Syllabus Topic | Implementation Detail in Project |
 | :--- | :--- |
+| **JDBC & Database Programming** | `DatabaseConnection` (`DriverManager`, `DatabaseMetaData`) & `TimetableDAO` (`Statement`, `PreparedStatement`, `executeQuery()`, `executeUpdate()`, parameter binding, `ResultSet` cursor iteration & Java-object mapping, transactions with `commit()`/`rollback()`). |
 | **Object-Oriented Programming** | Abstract class `Person` inherited by `Teacher`; `TimetableService` interface implemented by `TimetableManager`. |
-| **Encapsulation & Constructors** | Private attributes, public accessors, parameterized constructors, and `this` reference across all model classes. |
-| **Custom Exceptions & Hierarchy** | Checked exceptions extending `TimetableException` (`TeacherClashException`, `ClassroomClashException`, `BatchClashException`). Handled via multi-catch in `MainApp`. |
-| **Collections Framework** | `ArrayList` for sequence storage, `HashMap` for weekly grid cell indexing, `Set` for occupied lookup. |
-| **Sorting & Comparable** | `TimetableEntry` implements `Comparable<TimetableEntry>` for natural ordering by Day, Slot, and Batch. |
-| **File I/O & Character Streams** | `BufferedReader`, `BufferedWriter`, `FileReader`, and `FileWriter` using exception-safe `try-with-resources`. |
-| **Stream API & Lambdas** | Stream pipelines (`filter()`, `map()`, `sorted()`, `collect()`) used for searching teachers, subjects, and vacant classrooms. |
-| **String Formatting** | `StringBuilder` and `System.out.printf` for formatted ASCII weekly grids and table reports. |
+| **Custom Exceptions & Hierarchy** | Checked exceptions extending `TimetableException` (`TeacherClashException`, `ClassroomClashException`, `BatchClashException`, `ValidationException`). |
+| **Collections & Comparable** | `ArrayList`, `HashMap`, `HashSet`, and `TimetableEntry` implementing `Comparable<TimetableEntry>`. |
+| **Stream API & Lambdas** | Stream pipelines (`filter()`, `map()`, `sorted()`, `collect()`) for free slot and classroom discovery. |
+| **String Formatting** | `StringBuilder` and `System.out.printf` for formatted ASCII weekly grids and tables. |
 
 ---
 
 ## 5. How to Compile and Run
 
-### Prerequisites
-* Java Development Kit (JDK 8 or higher; tested on JDK 21 / 26)
-* Terminal / Command Prompt / PowerShell
+### Quick 1-Click Run (Windows)
+- Double-click **`run.bat`** to launch the interactive application.
+- Double-click **`test.bat`** to run the 10-test JDBC verification suite.
 
-### Step 1: Open Terminal in Project Root
-```bash
-cd C:\Users\Dhruv\.gemini\antigravity\scratch\TimetableConflictDetector
-```
-
-### Step 2: Compile All Sources
+### Manual Terminal Commands
 ```powershell
-javac -d bin (Get-ChildItem -Path src -Filter *.java -Recurse | Select-Object -ExpandProperty FullName)
-```
-*(Or on standard CMD:)*
-```cmd
-javac -d bin src\com\timetable\model\*.java src\com\timetable\exception\*.java src\com\timetable\service\*.java src\com\timetable\persistence\*.java src\com\timetable\ui\*.java src\com\timetable\test\*.java
-```
+cd C:\Users\Dhruv\.gemini\antigravity\scratch\TimetableConflictDetector
 
-### Step 3: Run the Interactive Application
-```bash
-java -cp bin com.timetable.ui.MainApp
-```
+# Compile all sources (with JDBC drivers in lib/)
+javac --release 17 -cp "lib/*" -d bin src\com\timetable\model\*.java src\com\timetable\exception\*.java src\com\timetable\db\*.java src\com\timetable\service\*.java src\com\timetable\ui\*.java src\com\timetable\test\*.java
 
-### Step 4: Run the Automated Verification Test Suite
-```bash
-java -cp bin com.timetable.test.TimetableVerificationTest
+# Run Interactive Application
+java -cp "bin;lib/*" com.timetable.ui.MainApp
+
+# Run Automated JDBC Verification Tests
+java -cp "bin;lib/*" com.timetable.test.TimetableVerificationTest
 ```
 
 ---
 
-## 6. Pre-loaded Sample Data (Chitkara Group G-13)
-The application loads actual 3rd-Semester schedule data for **Group G-13** from `data/timetable_data.csv`:
-- **JAVA (25CSE0202):** Dr. SKD / Dr. SS in Room TG-203
-- **DBMS (25CSE0203):** Dr. SKD in Room TG-203
-- **CN (25CSE0204):** Dr. SB in Room TG-203
-- **CN Lab (25CSE0206):** Dr. SB in Room TG-203 (Double Slot: Thu Slot 1 & 2)
-- **FEE-II (25CSE0205):** Dr. SKD / Dr. SS in Room TG-203
-- **Group G-14:** Pre-configured in Room TG-204 for clash and multi-group demonstration.
+## 6. Switching to MySQL 8.0 (Optional)
+By default, the project uses embedded **SQLite JDBC** (`data/timetable.db`) so it runs out-of-the-box on any machine without database server setup. To connect to **MySQL Server 8.0**:
+1. Open `data/db.properties`.
+2. Comment out the `sqlite` lines and uncomment the `mysql` lines with your MySQL username and password.
+3. Run the app—`TimetableDAO` will automatically create all tables in `timetable_db` and seed the Group G-13 schedule!
