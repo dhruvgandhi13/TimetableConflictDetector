@@ -28,20 +28,21 @@ public class DatabaseConnection {
 
     public DatabaseConnection(String configPath) {
         Properties props = new Properties();
-        File cfg = new File(configPath);
-        if (cfg.exists()) {
-            try (FileInputStream fis = new FileInputStream(cfg)) {
-                props.load(fis);
-            } catch (IOException e) {
-                System.err.println("[WARNING] Could not read " + configPath + ", using default SQLite configuration.");
-            }
+        try (FileInputStream fis = new FileInputStream(configPath)) {
+            props.load(fis);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read " + configPath + ". Start with run.bat.", e);
         }
-
-        this.dbType = props.getProperty("db.type", "sqlite").trim().toLowerCase();
-        this.url = props.getProperty("db.url", "jdbc:sqlite:data/timetable.db").trim();
+        this.dbType = "mysql";
+        this.url = props.getProperty("db.url", "").trim();
+        if (!url.startsWith("jdbc:mysql:")) throw new IllegalArgumentException("MySQL URL required");
         this.user = props.getProperty("db.user", "").trim();
-        this.password = props.getProperty("db.password", "").trim();
-
+        if (user.isEmpty()) throw new IllegalArgumentException("Set db.user in data/db.properties");
+        if (System.console() == null) throw new IllegalStateException("Launch run.bat in a terminal.");
+        char[] input = System.console().readPassword("MySQL password for %s: ", user);
+        if (input == null) throw new IllegalStateException("Login cancelled");
+        this.password = new String(input);
+        java.util.Arrays.fill(input, ' ');
         loadDriver();
     }
 

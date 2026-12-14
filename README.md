@@ -16,7 +16,7 @@ The **Automated Timetable Conflict Detector** is an object-oriented Java applica
 ## 2. Key Features
 1. **Full JDBC Relational Persistence (`com.timetable.db`):**
    - 6 normalized SQL tables (`teachers`, `classrooms`, `subjects`, `student_batches`, `time_slots`, `timetable_entries`) with `PRIMARY KEY`, `FOREIGN KEY`, and `UNIQUE` constraints.
-   - Supports **SQLite JDBC** (zero-setup embedded DB by default) and **MySQL 8.0** via `data/db.properties` + `data/schema_mysql.sql`.
+   - Java uses MySQL Connector/J 8.4 with MySQL Server 8.0. The console prompts for the password.
 2. **Complete CRUD Operations:**
    - **Create:** Schedule new sessions with real-time clash validation + JDBC `INSERT`.
    - **Read:** View schedules by Student Batch, Teacher, Classroom, or Master list via SQL `JOIN` & `ResultSet` object mapping.
@@ -42,9 +42,9 @@ TimetableConflictDetector/
 ├── bin/                             # Compiled bytecode (.class files)
 ├── lib/                             # JDBC Drivers (sqlite-jdbc, mysql-connector-j, slf4j)
 ├── data/
-│   ├── db.properties                # JDBC configuration (SQLite default / MySQL ready)
+│   ├── db.properties                # JDBC configuration (MySQL connection settings)
 │   ├── schema_mysql.sql             # MySQL 8.0 relational schema script
-│   └── timetable.db                 # Auto-created SQLite relational database
+│   └── view_timetable.sql           # Workbench query with names and times
 ├── src/
 │   └── com/
 │       └── timetable/
@@ -80,30 +80,31 @@ TimetableConflictDetector/
 
 ---
 
-## 5. How to Compile and Run
 
-### Quick 1-Click Run (Windows)
-- Double-click **`run.bat`** to launch the interactive application.
-- Double-click **`test.bat`** to run the 10-test JDBC verification suite.
+## 5. Run the timetable with MySQL
 
-### Manual Terminal Commands
-```powershell
-cd C:\Users\Dhruv\.gemini\antigravity\scratch\TimetableConflictDetector
+1. Install JDK 17 or later and start MySQL Server 8.0. The project includes Connector/J.
+2. On a new installation, open [the schema](data/schema_mysql.sql) in MySQL Workbench and execute it once. Skip this step if your timetable_db already exists.
+3. Match the host, port and username in data/db.properties to your Workbench connection. The account needs CREATE and read/write access to the timetable schema. Keep passwords out of the file.
+4. From the project folder, run run.bat in a Windows terminal. Enter the MySQL password at the hidden prompt. Java loads the demo schedule when the time_slots table is empty.
+5. Choose 10 to check the database connection and 0 to return. The reset option replaces the schedule.
 
-# Compile all sources (with JDBC drivers in lib/)
-javac --release 17 -cp "lib/*" -d bin src\com\timetable\model\*.java src\com\timetable\exception\*.java src\com\timetable\db\*.java src\com\timetable\service\*.java src\com\timetable\ui\*.java src\com\timetable\test\*.java
+## 6. Verify a reschedule in Workbench
 
-# Run Interactive Application
-java -cp "bin;lib/*" com.timetable.ui.MainApp
+Use menu option 3 to move a session to a free slot. Run this query again with Ctrl+Enter after each change.
 
-# Run Automated JDBC Verification Tests
-java -cp "bin;lib/*" com.timetable.test.TimetableVerificationTest
-```
+~~~sql
+SELECT * FROM timetable_db.timetable_entries WHERE entry_id = 'TT-101';
+~~~
 
----
+In the JDBC test, TT-101 moved from Monday slot 1 to slot 4. Workbench showed the change and then showed slot 1 again after restoration. The screenshots show the query and the restored schedule.
 
-## 6. Switching to MySQL 8.0 (Optional)
-By default, the project uses embedded **SQLite JDBC** (`data/timetable.db`) so it runs out-of-the-box on any machine without database server setup. To connect to **MySQL Server 8.0**:
-1. Open `data/db.properties`.
-2. Comment out the `sqlite` lines and uncomment the `mysql` lines with your MySQL username and password.
-3. Run the app—`TimetableDAO` will automatically create all tables in `timetable_db` and seed the Group G-13 schedule!
+![MySQL Workbench query and tables](docs/workbench-0.jpg)
+
+![Restored timetable with TT-101 in Monday slot 1](docs/workbench-1.jpg)
+
+Run [the full schedule query](data/view_timetable.sql) to display teacher names and lecture times. Make edits in Java so conflict checks run. Restart Java after external changes.
+
+## 7. Automated tests
+
+Run test.bat for the ten isolated JDBC checks. The test runner alone uses SQLite so it can reset its temporary data without changing the MySQL timetable. The interactive application requires MySQL.
